@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ka">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Football Online FINAL</title>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
+    <style>
+        body { margin: 0; background: #a8e6cf; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; color: #2c3e50; font-family: sans-serif; overflow: hidden; touch-action: none; }
+        #setup-menu { position: absolute; inset: 0; background: #a8e6cf; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 100; }
+        .menu-btn { padding: 20px; margin: 10px; font-size: 18px; cursor: pointer; border: none; border-radius: 15px; color: white; width: 280px; font-weight: bold; transition: 0.3s; box-shadow: 0 4px 10px rgba(0,0,0,0.1); }
+        #btn-p1 { background: #0052cc; } 
+        #btn-p2 { background: #cc0000; }
+        .menu-btn:disabled { background: #7f8c8d !important; cursor: not-allowed; opacity: 0.6; transform: scale(0.98); }
+        canvas { background: #1a472a; border: 5px solid #ffffff; border-radius: 10px; display: none; max-width: 95vw; }
+        #score { font-size: 50px; margin-bottom: 10px; display: none; font-weight: 900; text-shadow: 2px 2px white; }
+        .controls { position: fixed; bottom: 30px; display: none; gap: 20px; }
+        .btn { width: 75px; height: 75px; background: rgba(255,255,255,0.4); border: 2px solid #2c3e50; border-radius: 50%; font-size: 30px; display: flex; align-items: center; justify-content: center; outline: none; }
+    </style>
+</head>
+<body>
+
+<div id="setup-menu">
+    <h1 style="color: #1a472a;">FOOTBALL DUEL</h1>
+    <button class="menu-btn" id="btn-p1" onclick="selectRole('p1')">PLAYER 1 (BLUE)</button>
+    <button class="menu-btn" id="btn-p2" onclick="selectRole('p2')">PLAYER 2 (RED)</button>
+    <p id="info-text">აირჩიე თავისუფალი მხარე</p>
+</div>
+
+<div id="score">0 : 0</div>
+<canvas id="game"></canvas>
+
+<div class="controls" id="controls">
+    <button class="btn" id="left">⬅️</button>
+    <button class="btn" id="up">⬆️</button>
+    <button class="btn" id="right">➡️</button>
+</div>
+
+<script>
+    const config = {
+        apiKey: "AIzaSyDSMrfnR1K19ScIiKov2uYSc_3Yz4DjlpA",
+        authDomain: "football-79702.firebaseapp.com",
+        projectId: "football-79702",
+        databaseURL: "https://football-79702-default-rtdb.firebaseio.com/",
+        storageBucket: "football-79702.firebasestorage.app",
+        messagingSenderId: "611649746367",
+        appId: "1:611649746367:web:641820dc87089377915d0a"
+    };
+
+    firebase.initializeApp(config);
+    const db = firebase.database();
+    const stateRef = db.ref('game_state');
+    const presenceRef = db.ref('presence');
+
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    canvas.width = 800; canvas.height = 400;
+
+    let role = null;
+    let p1 = { x: 100, y: 340, dy: 0, s: 0 };
+    let p2 = { x: 650, y: 340, dy: 0, s: 0 };
+    let ball = { x: 400, y: 200, dx: 4, dy: 2 };
+
+    // === როლების ბლოკირების ლოგიკა ===
+    presenceRef.on('value', (snap) => {
+        const data = snap.val() || {};
+        const b1 = document.getElementById('btn-p1');
+        const b2 = document.getElementById('btn-p2');
+
+        // თუ P1 შესულია და მე არ ვარ P1, დამიბლოკე
+        if (data.p1 && role !== 'p1') {
+            b1.disabled = true;
+            b1.innerText = "P1 (Occupied)";
+        } else {
+            b1.disabled = false;
+            b1.innerText = "PLAYER 1 (BLUE)";
+        }
+
+        // თუ P2 შესულია და მე არ ვარ P2, დამიბლოკე
+        if (data.p2 && role !== 'p2') {
+            b2.disabled = true;
+            b2.innerText = "P2 (Occupied)";
+        } else {
+            b2.disabled = false;
+            b2.innerText = "PLAYER 2 (RED)";
+        }
+    });
+
+    function selectRole(r) {
+        role = r;
+        presenceRef.child(r).set(true);
+        presenceRef.child(r).onDisconnect().remove(); // გასვლისას ათავისუფლებს
+
+        document.getElementById('setup-menu').style.display = 'none';
+        document.getElementById('game').style.display = 'block';
+        document.getElementById('score').style.display = 'block';
+        document.getElementById('controls').style.display = 'flex';
+        
+        if(role === 'p1') stateRef.update({ p1, p2, ball });
+        requestAnimationFrame(update);
+    }
+
+    stateRef.on('value', (s) => {
+        const d = s.val(); if(!d) return;
+        if(role === 'p1') {
+            p2.x = d.p2.x; p2.y = d.p2.y;
+            p2.s = d.p2.s; // ანგარიშის სინქრონიზაცია
+        } else {
+            p1.x = d.p1.x; p1.y = d.p1.y;
+            p1.s = d.p1.s;
+            ball.x = d.ball.x; ball.y = d.ball.y;
+        }
+        document.getElementById('score').innerText = `${d.p1.s} : ${d.p2.s}`;
+    });
+
+    let keys = {};
+    window.onkeydown = (e) => keys[e.code] = true;
+    window.onkeyup = (e) => keys[e.code] = false;
+
+    // მობილურის მართვა
+    const ctrl = { l: false, r: false };
+    document.getElementById('left').ontouchstart = (e) => { e.preventDefault(); ctrl.l = true; };
+    document.getElementById('left').ontouchend = () => ctrl.l = false;
+    document.getElementById('right').ontouchstart = (e) => { e.preventDefault(); ctrl.r = true; };
+    document.getElementById('right').ontouchend = () => ctrl.r = false;
+    document.getElementById('up').ontouchstart = (e) => { 
+        e.preventDefault(); 
+        let me = role === 'p1' ? p1 : p2; 
+        if(me.y >= 340) me.dy = -13; 
+    };
+
+    function update() {
+        ctx.clearRect(0, 0, 800, 400);
+        let me = role === 'p1' ? p1 : p2;
+
+        if (keys['ArrowLeft'] || ctrl.l) me.x -= 7;
+        if (keys['ArrowRight'] || ctrl.r) me.x += 7;
+        if ((keys['ArrowUp'] || keys['Space']) && me.y >= 340) me.dy = -13;
+
+        me.dy += 0.7; me.y += me.dy;
+        if(me.y > 340) { me.y = 340; me.dy = 0; }
+        me.x = Math.max(0, Math.min(750, me.x));
+
+        if(role === 'p1') {
+            ball.x += ball.dx; ball.y += ball.dy;
+            ball.dy += 0.25; 
+
+            if(ball.y > 385) { ball.y = 385; ball.dy *= -0.7; }
+            if(ball.y < 0) { ball.y = 0; ball.dy *= -0.7; }
+
+            // გოლების დათვლა
+            if(ball.x < 5) {
+                if(ball.y > 200) { p2.s++; resetBall(); }
+                else { ball.dx *= -1; ball.x = 6; }
+            } else if(ball.x > 795) {
+                if(ball.y > 200) { p1.s++; resetBall(); }
+                else { ball.dx *= -1; ball.x = 794; }
+            }
+
+            function resetBall() {
+                ball = { x: 400, y: 150, dx: (Math.random() > 0.5 ? 4 : -4), dy: 2 };
+            }
+
+            [p1, p2].forEach(p => {
+                if(ball.x > p.x && ball.x < p.x+50 && ball.y > p.y && ball.y < p.y+60) {
+                    ball.dy = -10;
+                    ball.dx = (ball.x - (p.x+25)) * 0.4;
+                }
+            });
+            stateRef.update({ p1, ball, p2 });
+        } else {
+            stateRef.update({ p2 });
+        }
+
+        ctx.fillStyle = "#0052cc"; ctx.fillRect(p1.x, p1.y, 50, 60);
+        ctx.fillStyle = "#cc0000"; ctx.fillRect(p2.x, p2.y, 50, 60);
+        ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(ball.x, ball.y, 12, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = "rgba(255,255,255,0.5)"; ctx.fillRect(0, 200, 10, 200); ctx.fillRect(790, 200, 10, 200);
+
+        requestAnimationFrame(update);
+    }
+</script>
+</body>
+</html>
